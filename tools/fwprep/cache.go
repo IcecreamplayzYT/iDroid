@@ -307,6 +307,16 @@ var codePatches = []codePatch{
 		words: []uint32{branch(0x229366B38, 0x2300DE040) | 0x80000000, 0x910103E0}},
 	{addr: 0x229366B5C, phone: true, sum: "27b44ae046e4fe6856c456d0d2b573ccbbb3e71ba58c0e4327f5a2fbd26ac7d3",
 		words: []uint32{branch(0x229366B5C, 0x2300DE040) | 0x80000000}},
+	// CoreWiFi (24B156): -[CWFNearbySyncManager __isCloudKeychainEnabled] queries
+	// securityd's Octagon clique via fetchUserControllableViewsSyncingEnabled:. When the
+	// device is not signed into iCloud, securityd returns com.apple.security.octagon
+	// error 25, causing __isCloudKeychainEnabled to return 0 (unknown) and
+	// __checkCloudKeychainSyncState to re-arm a 5 s retry timer forever. Return 1
+	// (disabled, mov w22, #1) on error instead; __startMonitoringCloudKeychainSyncStateEvents
+	// already observes OTTrustStatusChangeNotification so signing into iCloud later still
+	// re-checks and enables cloud keychain sync.
+	{addr: 0x24634C100, phone: true, sum: "2b75bf59da70a23c2b01a1e4b652defa8ec7a9e93049c699d56b888cec4ab68e",
+		words: []uint32{0x52800036}},
 }
 
 const posterPC = 0x222D56470
@@ -1360,7 +1370,7 @@ func patchCache(dir string) error {
 // each version of the list (a patch already made is left). The Data volume is not touched.
 const (
 	watchCachePatchVersion = "2\n"       // 1: the empty face gallery; 2: appsRestoreFile
-	phoneCachePatchVersion = "phone-10\n" // 1: display gamut; 2: display query retry budget (also iPad); 3: ChronoServices PNG icons; 4: snapshots' gamut; 5: also iPad; 6: SpringBoard snapshot; 7: App Library search; 8: Clock and Calendar bases; 9: skip cameracaptured ISP shader prewarm; 10: AirPlay real-time PTP clock on host time
+	phoneCachePatchVersion = "phone-11\n" // 1: display gamut; 2: display query retry budget (also iPad); 3: ChronoServices PNG icons; 4: snapshots' gamut; 5: also iPad; 6: SpringBoard snapshot; 7: App Library search; 8: Clock and Calendar bases; 9: skip cameracaptured ISP shader prewarm; 10: AirPlay real-time PTP clock on host time; 11: stop CoreWiFi Octagon retry loop
 )
 
 func refreshCachePatches(root string) error {
