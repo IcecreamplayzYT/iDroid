@@ -932,7 +932,9 @@ Sys do_open(ThreadHost* th, int64_t dirfd, uint64_t p, int dflags, int mode) {
     return open_bridge(lflags, "folder.sock", 0);
   }
   if (!strcmp(host_path, "/dev/idroid-telephony")) {
-    if ((lflags & O_ACCMODE) != O_RDWR || strcmp(g_exe_path, "/usr/libexec/idroid-telephony") != 0)
+    bool allowed = strcmp(g_exe_path, "/usr/libexec/idroid-telephony") == 0 ||
+                   std::string_view(g_exe_path).ends_with("/MobilePhone.app/MobilePhone");
+    if ((lflags & O_ACCMODE) != O_RDWR || !allowed)
       return Sys::fail(d::EACCES_);
     return open_bridge(lflags, "telephony.sock", 0);
   }

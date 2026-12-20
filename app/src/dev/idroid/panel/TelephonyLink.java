@@ -313,18 +313,29 @@ final class TelephonyLink {
     @SuppressLint("MissingPermission")
     private static boolean placeCall(Context app, String number, int slot) {
         if (number.isEmpty() || !hasPermissions(app)) return false;
-        TelecomManager tm = app.getSystemService(TelecomManager.class);
-        if (tm == null) return false;
         Uri uri = Uri.fromParts("tel", number, null);
-        Bundle extras = new Bundle();
-        if (slot >= 0) {
-            List<PhoneAccountHandle> accounts = tm.getCallCapablePhoneAccounts();
-            if (accounts != null && slot < accounts.size()) {
-                extras.putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, accounts.get(slot));
+        TelecomManager tm = app.getSystemService(TelecomManager.class);
+        if (tm != null) {
+            Bundle extras = new Bundle();
+            if (slot >= 0) {
+                List<PhoneAccountHandle> accounts = tm.getCallCapablePhoneAccounts();
+                if (accounts != null && slot < accounts.size()) {
+                    extras.putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, accounts.get(slot));
+                }
+            }
+            try {
+                tm.placeCall(uri, extras);
+                Log.i(TAG, "telephony: placed call via TelecomManager");
+                return true;
+            } catch (RuntimeException e) {
+                Log.w(TAG, "TelecomManager.placeCall failed, falling back to ACTION_CALL", e);
             }
         }
         try {
-            tm.placeCall(uri, extras);
+            Intent call = new Intent(Intent.ACTION_CALL, uri);
+            call.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            app.startActivity(call);
+            Log.i(TAG, "telephony: placed call via ACTION_CALL");
             return true;
         } catch (RuntimeException e) {
             Log.w(TAG, "cannot place call", e);

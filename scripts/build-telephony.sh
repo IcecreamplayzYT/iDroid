@@ -14,4 +14,11 @@ xcrun -sdk iphoneos clang -arch arm64e -miphoneos-version-min=27.0 -O1 -Wall -fo
   -framework Foundation -framework CallKit guest/telephony/idroid-telephony.m -o "$T"
 codesign -f -s - --entitlements guest/telephony/entitlements.plist "$T"
 mv "$T" "$O/idroid-telephony"
-ls -l "$O/idroid-telephony"
+D="$O/idroid-telephony.dylib.new"
+rm -f "$D"
+xcrun -sdk iphoneos clang -arch arm64e -miphoneos-version-min=27.0 -O1 -Wall -fobjc-arc -shared \
+  -install_name /usr/libexec/idroid-telephony.dylib \
+  -framework Foundation guest/telephony/idroid-telephony-hook.m -o "$D"
+codesign -f -s - "$D"
+mv "$D" "$O/idroid-telephony.dylib"
+ls -l "$O/idroid-telephony" "$O/idroid-telephony.dylib"
