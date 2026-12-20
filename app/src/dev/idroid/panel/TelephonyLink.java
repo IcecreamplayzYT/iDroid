@@ -23,6 +23,7 @@ import android.telephony.SignalStrength;
 import android.telephony.SubscriptionInfo;
 import android.telephony.SubscriptionManager;
 import android.telephony.TelephonyCallback;
+import android.telephony.TelephonyDisplayInfo;
 import android.telephony.TelephonyManager;
 import android.util.Log;
 
@@ -47,11 +48,12 @@ import java.util.concurrent.Executors;
 /**
  * Bridges Android's cellular telephony stack ({@link TelecomManager}, {@link IdroidInCallService},
  * and {@link SubscriptionManager}) to the iOS guest daemon ({@code /usr/libexec/idroid-telephony})
- * over {@code telephony.sock} ({@code /dev/idroid-telephony}).
+ * and Phone.app hook ({@code /usr/libexec/idroid-telephony.dylib}) over {@code telephony.sock}
+ * ({@code /dev/idroid-telephony}).
  *
  * <p>Uses length-prefixed UTF-8 JSON frames (4-byte big-endian length + payload) in both
- * directions, matching {@link AndroidFolder}. Supports Dual-SIM devices and stock unrooted
- * Android via {@code RoleManager.ROLE_DIALER}.
+ * directions, matching {@link AndroidFolder}. Supports Dual-SIM devices, per-SIM signal strength
+ * and 5G/LTE display type, and stock unrooted Android.
  */
 final class TelephonyLink {
     private static final String TAG = "iDroid";
@@ -66,7 +68,8 @@ final class TelephonyLink {
     private static volatile boolean audioMuted;
     private static volatile String audioRoute = "earpiece";
     private static volatile int signalLevel = -1;
-    private static Object signalCallback;
+    private static volatile String displayNetworkType = "";
+    private static Object telephonyCallback;
 
     private static final class ClientSession {
         final LocalSocket socket;
@@ -102,14 +105,16 @@ final class TelephonyLink {
         return tm != null && c.getPackageName().equals(tm.getDefaultDialerPackage());
     }
 
-    static boolean hasPermissions(Context c) {
-        return c.checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
-                && c.checkSelfPermission(Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED
-                && c.checkSelfPermission(Manifest.permission.ANSWER_PHONE_CALLS) == PackageManager.PERMISSION_GRANTED;
+    static boolean hasCallPermission(Context c) {
+        return c.checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED;
     }
 
-    static boolean ready(Context c) {
-        return optedIn(c) && hasPermissions(c);
+    static boolean hasPhoneStatePermission(Context c) {
+        return c.checkSelfPermission(Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    static boolean hasPermissions(Context c) {
+        return hasCallPermission(c) && hasPhoneStatePermission(c);
     }
 
     static void toggle(Activity a, boolean on) {
@@ -121,7 +126,7 @@ final class TelephonyLink {
             return;
         }
         requestAccess(a);
-        if (hasPermissions(a)) start(a, device);
+        start(a, device);
     }
 
     static void requestAccess(Activity a) {
@@ -151,14 +156,14 @@ final class TelephonyLink {
     }
 
     static void onActivityResult(Activity a, int request, int result) {
-        if (request == REQ_ROLE_DIALER && optedIn(a) && hasPermissions(a)) {
+        if (request == REQ_ROLE_DIALER && optedIn(a)) {
             start(a, Device.current(a));
             broadcastState();
         }
     }
 
     static void onPermissionsResult(Activity a, int request) {
-        if (request == REQ_PERMISSIONS && optedIn(a) && hasPermissions(a)) {
+        if (request == REQ_PERMISSIONS && optedIn(a)) {
             start(a, Device.current(a));
             broadcastState();
         }
@@ -176,7 +181,7 @@ final class TelephonyLink {
             try { session.socket.close(); } catch (IOException ignored) { }
         }
         clients.clear();
-        unregisterSignalListener();
+        unregisterRadioListener();
     }
 
     static synchronized void start(Context context, Device device) {
@@ -189,9 +194,13 @@ final class TelephonyLink {
         }
         File home = device.home(app);
         File path = new File(home, "telephony.sock");
-        if (active.containsKey(device) && path.exists()) return;
+        if (active.containsKey(device) && path.exists()) {
+            registerRadioListener(app);
+            broadcastState();
+            return;
+        }
         stop(device);
-        registerSignalListener(app);
+        registerRadioListener(app);
         path.delete();
         LocalSocket socket = new LocalSocket(LocalSocket.SOCKET_STREAM);
         LocalServerSocket server;
@@ -204,6 +213,7 @@ final class TelephonyLink {
             return;
         }
         active.put(device, socket);
+        Log.i(TAG, "telephony: listening on " + path.getPath());
         new Thread(() -> {
             try {
                 for (;;) {
@@ -272,6 +282,10 @@ final class TelephonyLink {
         switch (op) {
             case "state":
                 return buildState(app);
+            case "log":
+                Log.i(TAG, "telephony-guest: " + req.optString("msg", ""));
+                reply.put("ok", true);
+                return reply;
             case "dial": {
                 String number = req.optString("number", "").trim();
                 int slot = req.optInt("slot", -1);
@@ -312,16 +326,22 @@ final class TelephonyLink {
 
     @SuppressLint("MissingPermission")
     private static boolean placeCall(Context app, String number, int slot) {
-        if (number.isEmpty() || !hasPermissions(app)) return false;
+        if (number.isEmpty()) return false;
+        if (!hasCallPermission(app)) {
+            Log.w(TAG, "telephony: CALL_PHONE permission missing");
+            return false;
+        }
         Uri uri = Uri.fromParts("tel", number, null);
         TelecomManager tm = app.getSystemService(TelecomManager.class);
         if (tm != null) {
             Bundle extras = new Bundle();
             if (slot >= 0) {
-                List<PhoneAccountHandle> accounts = tm.getCallCapablePhoneAccounts();
-                if (accounts != null && slot < accounts.size()) {
-                    extras.putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, accounts.get(slot));
-                }
+                try {
+                    List<PhoneAccountHandle> accounts = tm.getCallCapablePhoneAccounts();
+                    if (accounts != null && slot < accounts.size()) {
+                        extras.putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, accounts.get(slot));
+                    }
+                } catch (RuntimeException ignored) { }
             }
             try {
                 tm.placeCall(uri, extras);
@@ -351,21 +371,46 @@ final class TelephonyLink {
         state.put("muted", audioMuted);
         state.put("route", audioRoute);
         state.put("signal", signalLevel);
+        state.put("network_type", displayNetworkType);
 
         JSONArray sims = new JSONArray();
-        if (app.checkSelfPermission(Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED) {
+        if (hasPhoneStatePermission(app)) {
             SubscriptionManager sm = app.getSystemService(SubscriptionManager.class);
+            TelephonyManager baseTm = app.getSystemService(TelephonyManager.class);
+            int defaultDataSub = SubscriptionManager.getDefaultDataSubscriptionId();
             List<SubscriptionInfo> list = sm != null ? sm.getActiveSubscriptionInfoList() : null;
             if (list != null) {
                 for (SubscriptionInfo info : list) {
+                    int subId = info.getSubscriptionId();
                     JSONObject s = new JSONObject();
                     s.put("slot", info.getSimSlotIndex());
-                    s.put("sub_id", info.getSubscriptionId());
+                    s.put("sub_id", subId);
                     CharSequence carrier = info.getCarrierName();
                     s.put("carrier", carrier != null ? carrier.toString() : "");
                     CharSequence display = info.getDisplayName();
                     s.put("display_name", display != null ? display.toString() : "");
                     s.put("iso", info.getCountryIso() != null ? info.getCountryIso() : "");
+                    boolean isData = subId == defaultDataSub || list.size() == 1;
+                    s.put("data_active", isData);
+
+                    int bars = signalLevel >= 0 ? signalLevel : 4;
+                    String net = isData && !displayNetworkType.isEmpty() ? displayNetworkType : "";
+                    if (baseTm != null) {
+                        TelephonyManager subTm = baseTm.createForSubscriptionId(subId);
+                        if (Build.VERSION.SDK_INT >= 28) {
+                            try {
+                                SignalStrength ss = subTm.getSignalStrength();
+                                if (ss != null) bars = ss.getLevel();
+                            } catch (RuntimeException ignored) { }
+                        }
+                        if (net.isEmpty()) {
+                            try {
+                                net = networkTypeLabel(subTm.getDataNetworkType(), 0);
+                            } catch (RuntimeException ignored) { }
+                        }
+                    }
+                    s.put("signal", Math.max(0, Math.min(4, bars)));
+                    s.put("network_type", net);
                     sims.put(s);
                 }
             }
@@ -378,6 +423,39 @@ final class TelephonyLink {
         }
         state.put("calls", callArr);
         return state;
+    }
+
+    private static String networkTypeLabel(int netType, int overrideType) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            if (overrideType == TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_NR_ADVANCED) return "5G+";
+            if (overrideType == TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_NR_NSA) return "5G";
+            if (overrideType == TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_LTE_ADVANCED_PRO) return "5GE";
+            if (overrideType == TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_LTE_CA) return "LTE";
+        }
+        switch (netType) {
+            case TelephonyManager.NETWORK_TYPE_NR:
+                return "5G";
+            case TelephonyManager.NETWORK_TYPE_LTE:
+                return "LTE";
+            case TelephonyManager.NETWORK_TYPE_HSPAP:
+            case TelephonyManager.NETWORK_TYPE_HSPA:
+            case TelephonyManager.NETWORK_TYPE_HSDPA:
+            case TelephonyManager.NETWORK_TYPE_HSUPA:
+            case TelephonyManager.NETWORK_TYPE_UMTS:
+            case TelephonyManager.NETWORK_TYPE_EVDO_0:
+            case TelephonyManager.NETWORK_TYPE_EVDO_A:
+            case TelephonyManager.NETWORK_TYPE_EVDO_B:
+                return "3G";
+            case TelephonyManager.NETWORK_TYPE_EDGE:
+                return "E";
+            case TelephonyManager.NETWORK_TYPE_GPRS:
+                return "G";
+            case TelephonyManager.NETWORK_TYPE_1xRTT:
+            case TelephonyManager.NETWORK_TYPE_CDMA:
+                return "1x";
+            default:
+                return "";
+        }
     }
 
     private static JSONObject callToJson(IdroidInCallService.CallSnapshot c) throws JSONException {
@@ -414,43 +492,54 @@ final class TelephonyLink {
     }
 
     @SuppressLint("MissingPermission")
-    private static void registerSignalListener(Context app) {
-        if (Build.VERSION.SDK_INT < 31) return;
-        if (app.checkSelfPermission(Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED) return;
+    private static void registerRadioListener(Context app) {
+        if (Build.VERSION.SDK_INT < 31 || telephonyCallback != null) return;
+        if (!hasPhoneStatePermission(app)) return;
         TelephonyManager tm = app.getSystemService(TelephonyManager.class);
         if (tm == null) return;
-        unregisterSignalListener();
-        SignalWatcher watcher = new SignalWatcher();
+        RadioWatcher watcher = new RadioWatcher();
         try {
             tm.registerTelephonyCallback(callbackExecutor, watcher);
-            signalCallback = watcher;
+            telephonyCallback = watcher;
         } catch (RuntimeException e) {
-            Log.w(TAG, "cannot register signal strength callback", e);
+            Log.w(TAG, "cannot register telephony callback", e);
         }
     }
 
-    private static void unregisterSignalListener() {
-        if (Build.VERSION.SDK_INT < 31 || signalCallback == null) return;
+    private static void unregisterRadioListener() {
+        if (Build.VERSION.SDK_INT < 31 || telephonyCallback == null) return;
         Context app = appContext;
         if (app != null) {
             TelephonyManager tm = app.getSystemService(TelephonyManager.class);
             if (tm != null) {
                 try {
-                    tm.unregisterTelephonyCallback((TelephonyCallback) signalCallback);
+                    tm.unregisterTelephonyCallback((TelephonyCallback) telephonyCallback);
                 } catch (RuntimeException ignored) { }
             }
         }
-        signalCallback = null;
+        telephonyCallback = null;
     }
 
     @android.annotation.TargetApi(31)
-    private static final class SignalWatcher extends TelephonyCallback
-            implements TelephonyCallback.SignalStrengthsListener {
+    private static final class RadioWatcher extends TelephonyCallback
+            implements TelephonyCallback.SignalStrengthsListener,
+                       TelephonyCallback.DisplayInfoListener {
         @Override
         public void onSignalStrengthsChanged(SignalStrength signalStrength) {
             int level = signalStrength != null ? signalStrength.getLevel() : -1;
             if (level != signalLevel) {
                 signalLevel = level;
+                broadcastState();
+            }
+        }
+
+        @Override
+        public void onDisplayInfoChanged(TelephonyDisplayInfo info) {
+            String next = info != null
+                    ? networkTypeLabel(info.getNetworkType(), info.getOverrideNetworkType())
+                    : "";
+            if (!next.equals(displayNetworkType)) {
+                displayNetworkType = next;
                 broadcastState();
             }
         }

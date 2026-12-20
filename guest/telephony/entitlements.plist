@@ -6,5 +6,9 @@
 	<array>
 		<string>kTCCServiceCalls</string>
 	</array>
+	<key>com.apple.systemstatus.domains</key>
+	<array>
+		<string>telephony</string>
+	</array>
 </dict>
 </plist>

@@ -962,6 +962,8 @@ public final class MainActivity extends Activity {
             return;
         }
         resumed = true;
+        TelephonyLink.start(this, Device.current(this));
+        PhotosLink.start(this, Device.current(this));
         refreshPowerState();
         bluetooth.focus(hasWindowFocus() && !isInPictureInPictureMode());
         syncMacDisplay();
