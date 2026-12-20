@@ -307,6 +307,14 @@ var codePatches = []codePatch{
 		words: []uint32{branch(0x229366B38, 0x2300DE040) | 0x80000000, 0x910103E0}},
 	{addr: 0x229366B5C, phone: true, sum: "27b44ae046e4fe6856c456d0d2b573ccbbb3e71ba58c0e4327f5a2fbd26ac7d3",
 		words: []uint32{branch(0x229366B5C, 0x2300DE040) | 0x80000000}},
+	// SpringBoard (24B156): com.apple.CommCenter is disabled in launchd.go, so
+	// -[SBTelephonyManager _serverConnectionDidError:] fires on the missing XPC service
+	// and reschedules -[SBTelephonyManager _handleTelephonyDaemonRestart] every 1.0 s
+	// forever, tearing down and recreating the connection and resetting the idle timer
+	// each second. Keep the initial error log and branch straight to the epilogue
+	// (0x226cb9fd8) after releasing the log handle instead of arming the retry timer.
+	{addr: 0x226CB9F7C, phone: true, sum: "f2db2667246ee2ed0ffc55779b97a6ff68a4ca1795157fc10525acf4e9e646ec",
+		words: []uint32{branch(0x226CB9F7C, 0x226CB9FD8)}},
 }
 
 const posterPC = 0x222D56470
@@ -1360,7 +1368,7 @@ func patchCache(dir string) error {
 // each version of the list (a patch already made is left). The Data volume is not touched.
 const (
 	watchCachePatchVersion = "2\n"       // 1: the empty face gallery; 2: appsRestoreFile
-	phoneCachePatchVersion = "phone-10\n" // 1: display gamut; 2: display query retry budget (also iPad); 3: ChronoServices PNG icons; 4: snapshots' gamut; 5: also iPad; 6: SpringBoard snapshot; 7: App Library search; 8: Clock and Calendar bases; 9: skip cameracaptured ISP shader prewarm; 10: AirPlay real-time PTP clock on host time
+	phoneCachePatchVersion = "phone-11\n" // 1: display gamut; 2: display query retry budget (also iPad); 3: ChronoServices PNG icons; 4: snapshots' gamut; 5: also iPad; 6: SpringBoard snapshot; 7: App Library search; 8: Clock and Calendar bases; 9: skip cameracaptured ISP shader prewarm; 10: AirPlay real-time PTP clock on host time; 11: stop SpringBoard CommCenter retry loop
 )
 
 func refreshCachePatches(root string) error {
