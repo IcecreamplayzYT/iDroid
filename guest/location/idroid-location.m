@@ -36,12 +36,18 @@
 // CoreLocation's private simulation interface (iOS 9 to 27): see the runtime headers of
 // CLSimulationManager.
 @interface CLSimulationManager : NSObject
+@property(nonatomic) unsigned char locationRepeatBehavior;
 - (void)clearSimulatedLocations;
 - (void)appendSimulatedLocation:(CLLocation*)location;
 - (void)flush;
 - (void)startLocationSimulation;
 - (void)stopLocationSimulation;
 @end
+
+// Repeat behavior 2 (loop): with a single fix and no scenario URL, locationd delivers
+// the fix once and stops the 1 Hz replay timer without marking location unavailable
+// (unlike 0) or re-broadcasting the same fix every second forever (the default, 1).
+static const unsigned char kRepeatOnce = 2;
 
 @interface CLLocationManager (Private)
 + (void)setLocationServicesEnabled:(BOOL)enabled;
@@ -131,6 +137,9 @@ static void send_fix(const struct Value* v, BOOL resuming) {
     NSLog(@"idroid-location: the first fix (accuracy %.0f m): simulating it", v->fix.horizontal_accuracy);
   }
   [simulation clearSimulatedLocations];
+  // clearSimulatedLocations resets locationRepeatBehavior back to 1 in locationd.
+  if ([simulation respondsToSelector:@selector(setLocationRepeatBehavior:)])
+    simulation.locationRepeatBehavior = kRepeatOnce;
   [simulation appendSimulatedLocation:location_of(v)];
   [simulation flush];
   [simulation startLocationSimulation];
