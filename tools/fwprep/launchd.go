@@ -809,6 +809,8 @@ func pruneLaunchdDocWith(doc map[string]any, watch, appCryptex bool) {
 const installerJobKey = "/System/Library/LaunchDaemons/dev.idroid.installd.plist"
 const dnsJobKey = "/System/Library/LaunchDaemons/dev.idroid.dns.plist"
 const locationJobKey = "/System/Library/LaunchDaemons/dev.idroid.location.plist"
+const telephonyJobKey = "/System/Library/LaunchDaemons/dev.idroid.telephony.plist"
+const photosJobKey = "/System/Library/LaunchDaemons/dev.idroid.photos.plist"
 const mdnsJobKey = "/System/Library/LaunchDaemons/com.apple.mDNSResponder.plist"
 
 func installerJob() map[string]any {
@@ -833,18 +835,43 @@ func locationJob() map[string]any {
 	}
 }
 
-// Bump whenever installerJob, locationJob, or the DNS job definition changes.
-const ownJobsStampVersion = "own-v1"
+func telephonyJob() map[string]any {
+	return map[string]any{
+		"Label":            "dev.idroid.telephony",
+		"ProgramArguments": []any{"/usr/libexec/idroid-telephony"},
+		"UserName":         "root",
+		"RunAtLoad":        true,
+		"KeepAlive":        map[string]any{"SuccessfulExit": false},
+		"ProcessType":      "Background",
+	}
+}
+
+func photosJob() map[string]any {
+	return map[string]any{
+		"Label":            "dev.idroid.photos",
+		"ProgramArguments": []any{"/usr/libexec/idroid-photos"},
+		"UserName":         "root",
+		"RunAtLoad":        true,
+		"KeepAlive":        map[string]any{"SuccessfulExit": false},
+		"ProcessType":      "Background",
+	}
+}
+
+// Bump whenever installerJob, locationJob, telephonyJob, photosJob, or the DNS job definition changes.
+const ownJobsStampVersion = "own-v2"
 
 func ownJobsStamp(root string, st os.FileInfo) string {
 	_, dnsErr := os.Stat(filepath.Join(root, "usr/libexec/idroid-dns"))
 	_, locErr := os.Stat(filepath.Join(root, "usr/libexec/idroid-location"))
+	_, telErr := os.Stat(filepath.Join(root, "usr/libexec/idroid-telephony"))
+	_, phoErr := os.Stat(filepath.Join(root, "usr/libexec/idroid-photos"))
 	var ino uint64
 	if sys, ok := st.Sys().(*syscall.Stat_t); ok {
 		ino = sys.Ino
 	}
-	return fmt.Sprintf("%s dns=%t loc=%t size=%d mtime=%d ino=%d\n",
-		ownJobsStampVersion, dnsErr == nil, locErr == nil, st.Size(), st.ModTime().UnixNano(), ino)
+	return fmt.Sprintf("%s dns=%t loc=%t tel=%t pho=%t size=%d mtime=%d ino=%d\n",
+		ownJobsStampVersion, dnsErr == nil, locErr == nil, telErr == nil, phoErr == nil,
+		st.Size(), st.ModTime().UnixNano(), ino)
 }
 
 // ensureOwnJobs puts iDroid's daemons into /System/Library/xpc/launchd.plist where they are
@@ -937,6 +964,24 @@ func ownJobs(root string, lds map[string]any) bool {
 		lds[locationJobKey] = job
 	} else if os.IsNotExist(err) && lds[locationJobKey] != nil {
 		delete(lds, locationJobKey)
+		changed = true
+	}
+	_, err = os.Stat(filepath.Join(root, "usr/libexec/idroid-telephony"))
+	if err == nil {
+		job := telephonyJob()
+		changed = changed || !reflect.DeepEqual(lds[telephonyJobKey], job)
+		lds[telephonyJobKey] = job
+	} else if os.IsNotExist(err) && lds[telephonyJobKey] != nil {
+		delete(lds, telephonyJobKey)
+		changed = true
+	}
+	_, err = os.Stat(filepath.Join(root, "usr/libexec/idroid-photos"))
+	if err == nil {
+		job := photosJob()
+		changed = changed || !reflect.DeepEqual(lds[photosJobKey], job)
+		lds[photosJobKey] = job
+	} else if os.IsNotExist(err) && lds[photosJobKey] != nil {
+		delete(lds, photosJobKey)
 		changed = true
 	}
 	return changed

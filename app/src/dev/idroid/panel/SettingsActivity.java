@@ -178,6 +178,8 @@ public final class SettingsActivity extends Activity {
         super.onActivityResult(request, result, data);
         InstallActivity.picked(this, request, result, data);
         AndroidFolder.picked(this, request, result, data);
+        TelephonyLink.onActivityResult(this, request, result);
+        if (request == TelephonyLink.REQ_ROLE_DIALER) render();
     }
 
     @Override
@@ -436,7 +438,13 @@ public final class SettingsActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(request, permissions, results);
-        if (request == REQUEST_LAN && results.length > 0) {
+        if (request == TelephonyLink.REQ_PERMISSIONS) {
+            TelephonyLink.onPermissionsResult(this, request);
+            render();
+        } else if (request == PhotosLink.REQ_PERMISSIONS) {
+            PhotosLink.onPermissionsResult(this, request);
+            render();
+        } else if (request == REQUEST_LAN && results.length > 0) {
             getSharedPreferences("panel", MODE_PRIVATE).edit().putBoolean("lanAsked", true).apply();
             if (lanDetail != null) lanDetail.setText(lanSummary());
         } else if (request == MicLink.REQUEST) {
@@ -1607,6 +1615,16 @@ public final class SettingsActivity extends Activity {
             row(g, getString(R.string.clip_title), getString(R.string.clip_detail), v -> GuestClipboard.menu(this));
         row(g, getString(R.string.folder_title), getString(R.string.folder_detail),
                 v -> AndroidFolder.choose(this, current));
+        boolean photosOpted = PhotosLink.optedIn(this);
+        boolean photosGranted = PhotosLink.hasPermissions(this);
+        ui.switchRow(g, getString(R.string.photos_title),
+                getString(!photosOpted ? R.string.photos_disabled :
+                        photosGranted ? R.string.photos_enabled : R.string.photos_revoked),
+                photosOpted,
+                (button, checked) -> {
+                    PhotosLink.toggle(this, checked);
+                    button.post(this::render);
+                });
     }
 
     private void hardware() {
@@ -1630,6 +1648,18 @@ public final class SettingsActivity extends Activity {
                             micEnabled ? R.string.mic_enabled : R.string.mic_revoked), optedIn,
                     (button, checked) -> {
                         MicLink.toggle(this, checked);
+                        button.post(this::render);
+                    });
+            boolean telOpted = TelephonyLink.optedIn(this);
+            boolean telPerms = TelephonyLink.hasPermissions(this);
+            boolean telDialer = TelephonyLink.isDefaultDialer(this);
+            ui.switchRow(g, getString(R.string.telephony_title),
+                    getString(!telOpted ? R.string.telephony_disabled :
+                            !telPerms ? R.string.telephony_revoked :
+                                    telDialer ? R.string.telephony_enabled : R.string.telephony_partial),
+                    telOpted,
+                    (button, checked) -> {
+                        TelephonyLink.toggle(this, checked);
                         button.post(this::render);
                     });
             boolean on = prefs.getBoolean(MainActivity.AUDIO_EFFECTS, false);

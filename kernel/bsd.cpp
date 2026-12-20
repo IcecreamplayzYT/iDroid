@@ -931,6 +931,16 @@ Sys do_open(ThreadHost* th, int64_t dirfd, uint64_t p, int dflags, int mode) {
     if ((lflags & O_ACCMODE) != O_RDWR || !folder_provider()) return Sys::fail(d::EACCES_);
     return open_bridge(lflags, "folder.sock", 0);
   }
+  if (!strcmp(host_path, "/dev/idroid-telephony")) {
+    if ((lflags & O_ACCMODE) != O_RDWR || strcmp(g_exe_path, "/usr/libexec/idroid-telephony") != 0)
+      return Sys::fail(d::EACCES_);
+    return open_bridge(lflags, "telephony.sock", 0);
+  }
+  if (!strcmp(host_path, "/dev/idroid-photos")) {
+    if ((lflags & O_ACCMODE) != O_RDWR || strcmp(g_exe_path, "/usr/libexec/idroid-photos") != 0)
+      return Sys::fail(d::EACCES_);
+    return open_bridge(lflags, "photos.sock", 0);
+  }
   if (bluetooth::socket_path &&
       (!strcmp(host_path, bluetooth::kCommands) || !strcmp(host_path, bluetooth::kEvents))) {
     bool commands = !strcmp(host_path, bluetooth::kCommands);

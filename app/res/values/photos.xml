@@ -1,0 +1,8 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Android MediaStore gallery bridge into iOS Photos (PhotosLink). -->
+<resources>
+    <string name="photos_title">Share Android photos</string>
+    <string name="photos_disabled">Sync Android gallery photos and videos into iOS Photos</string>
+    <string name="photos_enabled">Syncing Android gallery media into iOS Photos</string>
+    <string name="photos_revoked">Photos and videos permission is missing; tap again to grant</string>
+</resources>

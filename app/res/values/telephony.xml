@@ -1,0 +1,9 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Android cellular calling bridge (TelephonyLink, IdroidInCallService). -->
+<resources>
+    <string name="telephony_title">Phone calls</string>
+    <string name="telephony_disabled">Bridge carrier calls from Android into iOS without root</string>
+    <string name="telephony_enabled">Active as default phone app; carrier calls bridge into iOS</string>
+    <string name="telephony_partial">Permissions granted; set iDroid as default phone app for incoming calls</string>
+    <string name="telephony_revoked">Phone permissions are missing; tap again to grant</string>
+</resources>

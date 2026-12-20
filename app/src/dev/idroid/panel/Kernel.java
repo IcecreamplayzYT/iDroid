@@ -102,6 +102,8 @@ final class Kernel {
         ExitReport.finish();
         NetworkLink.start(c, home(c));
         AndroidFolder.start(c, Device.current(c));
+        TelephonyLink.start(c, Device.current(c));
+        PhotosLink.start(c, Device.current(c));
         // A surviving guest child can still answer the panel after launchd was killed.
         // Only trust the socket when we have no launchd handle (an earlier app process).
         if (process == null && panelAnswers(c)) {
@@ -523,6 +525,8 @@ final class Kernel {
      */
     static synchronized boolean deleteSystem(Context c, Device d) {
         AndroidFolder.stop(d);
+        TelephonyLink.stop(d);
+        PhotosLink.stop(d);
         if (d == Device.current(c)) {
             WifiLink.stop();
             switchTo(c, d);
